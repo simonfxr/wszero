@@ -396,7 +396,7 @@ func (c *Conn) abortRead(err error, recycle []byte) error {
 	err1 := c.r.nc.Close()
 	c.r.reset(c.r.nc, c.r.buf)
 	c.r.err = net.ErrClosed
-	if err1 != nil && errors.Is(err1, net.ErrClosed) {
+	if err1 == nil || errors.Is(err1, net.ErrClosed) {
 		return err
 	}
 	return fmt.Errorf("%w, closing websocket: %w", err, err1)
