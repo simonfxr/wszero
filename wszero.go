@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -91,6 +92,12 @@ type ConnOpts struct {
 	// CompressionLevel sets the deflate compression level (flate.HuffmanOnly
 	// through flate.BestCompression). If zero, DefaultCompressionLevel is used.
 	CompressionLevel int
+
+	// EchoClose replies to a close frame from the peer with a close frame before
+	// closing the connection, as required by RFC 6455. No reply is sent if a
+	// close frame was already sent. By default the connection is closed without
+	// a reply, which browsers report as an unclean close with code 1006.
+	EchoClose bool
 }
 
 // Conn represents a WebSocket connection.
@@ -105,6 +112,8 @@ type Conn struct {
 	isClient     byte // 0 or 1
 	compressLvl  byte // 0: disabled, 1..12: level+3 (maps flate levels -2..9)
 	writev       bool
+	echoClose    bool
+	closeSent    bool // protected by wmu
 	closeHandler func(*Conn, int, string)
 	pingHandler  func(*Conn, []byte) error
 	pongHandler  func(*Conn, []byte) error
@@ -247,7 +256,7 @@ func (o ConnOpts) newConn(nc net.Conn, br *bufio.Reader, isClient bool, compress
 	if _, ok := bp.(EmptyBufferPool); ok {
 		bp = nil
 	}
-	c := &Conn{r: r, writev: wv, rlim: rlim, isClient: isClientB, compressLvl: compressLvlB, wb: wb, bp: bp}
+	c := &Conn{r: r, writev: wv, echoClose: o.EchoClose, rlim: rlim, isClient: isClientB, compressLvl: compressLvlB, wb: wb, bp: bp}
 	c.closeHandler, c.pingHandler, c.pongHandler = handleClose, handlePing, handlePong
 	return c, nil
 }
@@ -545,6 +554,27 @@ func (c *Conn) handleControl(b0 byte, data []byte, recycle []byte) error {
 			closeErr.Code = int(binary.BigEndian.Uint16(data[:2]))
 		}
 		c.closeHandler(c, closeErr.Code, closeErr.Text)
+		if c.echoClose {
+			// don't let a stuck peer or writer prevent us from closing
+			_ = c.r.nc.SetWriteDeadline(time.Now().Add(time.Second))
+			c.wmu.Lock()
+			sent := c.closeSent
+			c.wmu.Unlock()
+			if !sent {
+				reply := []byte(nil) // stays empty if the peer sent no code
+				if len(data) > 0 {
+					code := closeErr.Code
+					if len(data) == 1 || code < 1000 || code >= 5000 || (code > 1014 && code < 3000) ||
+						(code >= 1004 && code <= 1006) {
+						code = CloseProtocolError
+					} else if !utf8.ValidString(closeErr.Text) {
+						code = CloseInvalidFramePayloadData
+					}
+					reply = FormatCloseMessage(code, "")
+				}
+				_, _ = c.writeFragment(CloseMessage, 1, reply)
+			}
+		}
 		err1 := c.r.nc.Close()
 		if err1 == nil {
 			err1 = io.EOF
@@ -568,7 +598,11 @@ func handlePing(c *Conn, data []byte) error {
 
 func handlePong(*Conn, []byte) error { return nil }
 
+// prepareHeader must be called with wmu held.
 func (c *Conn) prepareHeader(messageType int, fin byte, n int64, fr []byte) []byte {
+	if messageType == CloseMessage {
+		c.closeSent = true
+	}
 	fr = fr[:16]                                // front load all bounds checks
 	b0 := byte(messageType&0x4F) | byte(fin<<7) // 0x4F preserves opcode + RSV1 if set
 	b1, msklen := c.isClient<<7, int(c.isClient<<2)

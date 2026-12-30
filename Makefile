@@ -5,7 +5,7 @@ autobahn-image:
 
 autobahn-report: autobahn-image
 	@mkdir -p autobahn/report && docker run --rm -it -v ./autobahn/report:/report $$(cat $<)
-	@dest=$$PWD/$@; cd autobahn/report && echo *case*.json | xargs -rn1 sh -c 'x=$$(jq -r .behavior <"$$1"); [ $$x = OK -o $$x = INFORMATIONAL ] || echo "$$x $$1"' sh | sort >$$dest
+	@cd autobahn/report && jq -r 'select([.behavior, .behaviorClose] - ["OK", "INFORMATIONAL"] != []) | "\(.behavior) \(.behaviorClose) \(input_filename)"' *case*.json | sort >../../$@
 	@cat $@
 	@! test -s $@
 .PHONY: autobahn-report

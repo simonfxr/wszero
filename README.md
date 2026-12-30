@@ -114,13 +114,17 @@ JSON message into a value, call `conn.ReadJSON(&v)`.
 To negotiate compression with the peer, set `EnableCompression: true` in the
 `ConnOpts` of the `Upgrader` or `Dialer`.
 
+When the peer sends a close frame, the connection is closed without a reply by
+default. Set `EchoClose: true` in the `ConnOpts` to answer with a close frame as
+required by RFC 6455. Without it, browsers report an unclean close (code 1006).
+
 ## Documentation
 
 For detailed documentation, please refer to the [GoDoc](https://pkg.go.dev/github.com/simonfxr/wszero) page.
 
 ## Autobahn Testsuite
 
-The implementation passes all tests in the [Autobahn Testsuite](https://github.com/crossbario/autobahn-testsuite) including the compression tests, except those for UTF-8 validation of text messages (section 6), which is not implemented.
+The implementation passes all tests in the [Autobahn Testsuite](https://github.com/crossbario/autobahn-testsuite) including the compression tests, except those for UTF-8 validation of text messages (section 6), which is not implemented. Clean closing handshakes require the `EchoClose` option.
 
 ## Benchmarks comparisons with other implementations
 

@@ -3,6 +3,7 @@ package wszero_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"net/http"
@@ -57,11 +58,15 @@ func connPair() (net.Conn, net.Conn) {
 	if err != nil {
 		panic(err)
 	}
-	cnc, err := net.FileConn(os.NewFile(uintptr(fds[0]), "__ws_c_sock_nc__"))
+	// FileConn duplicates the fd, close the original so the peer can observe EOF
+	cf, sf := os.NewFile(uintptr(fds[0]), "__ws_c_sock_nc__"), os.NewFile(uintptr(fds[1]), "__ws_s_sock_nc__")
+	defer cf.Close()
+	defer sf.Close()
+	cnc, err := net.FileConn(cf)
 	if err != nil {
 		panic(err)
 	}
-	snc, err := net.FileConn(os.NewFile(uintptr(fds[1]), "__ws_s_sock_nc__"))
+	snc, err := net.FileConn(sf)
 	if err != nil {
 		panic(err)
 	}
@@ -289,4 +294,66 @@ func TestUpgraderCheckOriginAllowAll(t *testing.T) {
 	a.NoError(err)
 	a.Equal(http.StatusSwitchingProtocols, resp.StatusCode)
 	resp.Body.Close()
+}
+
+func TestEchoClose(t *testing.T) {
+	tests := []struct {
+		name  string
+		echo  bool
+		send  []byte
+		reply []byte // nil if no close frame is expected
+	}{
+		{"disabled", false, wszero.FormatCloseMessage(wszero.CloseNormalClosure, ""), nil},
+		{"normal", true, wszero.FormatCloseMessage(wszero.CloseNormalClosure, "bye"), []byte{0x88, 2, 0x03, 0xe8}},
+		{"application code", true, wszero.FormatCloseMessage(4999, ""), []byte{0x88, 2, 0x13, 0x87}},
+		{"no code", true, nil, []byte{0x88, 0}},
+		{"truncated code", true, []byte{0x03}, []byte{0x88, 2, 0x03, 0xea}},
+		{"invalid code", true, wszero.FormatCloseMessage(999, ""), []byte{0x88, 2, 0x03, 0xea}},
+		{"reserved code", true, wszero.FormatCloseMessage(wszero.CloseAbnormalClosure, ""), []byte{0x88, 2, 0x03, 0xea}},
+		{"invalid utf8", true, wszero.FormatCloseMessage(wszero.CloseNormalClosure, "\xff"), []byte{0x88, 2, 0x03, 0xef}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := assert.New(t)
+			c, s := wsPair(wszero.ConnOpts{}, wszero.ConnOpts{EchoClose: tt.echo})
+			defer c.Close()
+			defer s.Close()
+			a.NoError(c.WriteMessage(wszero.CloseMessage, tt.send))
+			_, _, err := s.ReadMessage()
+			var ce *wszero.CloseError
+			a.ErrorAs(err, &ce)
+			got, err := io.ReadAll(c.NetConn())
+			a.NoError(err)
+			a.Equal(string(tt.reply), string(got))
+		})
+	}
+
+	t.Run("both sides", func(t *testing.T) {
+		a := assert.New(t)
+		o := wszero.ConnOpts{EchoClose: true}
+		c, s := wsPair(o, o)
+		defer c.Close()
+		defer s.Close()
+		a.NoError(c.WriteMessage(wszero.CloseMessage, wszero.FormatCloseMessage(wszero.CloseGoingAway, "")))
+		_, _, err := s.ReadMessage()
+		a.True(wszero.IsCloseError(err, wszero.CloseGoingAway))
+		_, _, err = c.ReadMessage()
+		a.True(wszero.IsCloseError(err, wszero.CloseGoingAway))
+	})
+
+	t.Run("handler already replied", func(t *testing.T) {
+		a := assert.New(t)
+		c, s := wsPair(wszero.ConnOpts{}, wszero.ConnOpts{EchoClose: true})
+		defer c.Close()
+		defer s.Close()
+		s.SetCloseHandler(func(s *wszero.Conn, code int, text string) {
+			a.NoError(s.WriteMessage(wszero.CloseMessage, wszero.FormatCloseMessage(wszero.CloseGoingAway, "")))
+		})
+		a.NoError(c.WriteMessage(wszero.CloseMessage, wszero.FormatCloseMessage(wszero.CloseNormalClosure, "")))
+		_, _, err := s.ReadMessage()
+		a.True(wszero.IsCloseError(err, wszero.CloseNormalClosure))
+		got, err := io.ReadAll(c.NetConn())
+		a.NoError(err)
+		a.Equal([]byte{0x88, 2, 0x03, 0xe9}, got)
+	})
 }
