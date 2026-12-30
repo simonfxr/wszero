@@ -10,13 +10,13 @@ This is a high-performance, lightweight WebSocket library for Go.
 - Support for both client and server implementations
 - Customizable buffer pool for efficient memory management
 - High level API heavily inspired by the popular [gorilla/websocket](https://github.com/gorilla/websocket)
+- Message compression (permessage-deflate, [RFC 7692](https://www.rfc-editor.org/rfc/rfc7692)), without context takeover
 - No third party dependencies
 - Tested with [autobahn-testsuite](https://github.com/crossbario/autobahn-testsuite)
 
 ## Missing features
 
 - UTF-8 validation of text messages, this can be handled at the application layer
-- WebSocket compression
 
 ## Installation
 
@@ -111,75 +111,77 @@ func main() {
 To send JSON as a text message, call `conn.WriteJSON(v)`. To decode the next
 JSON message into a value, call `conn.ReadJSON(&v)`.
 
+To negotiate compression with the peer, set `EnableCompression: true` in the
+`ConnOpts` of the `Upgrader` or `Dialer`.
+
 ## Documentation
 
 For detailed documentation, please refer to the [GoDoc](https://pkg.go.dev/github.com/simonfxr/wszero) page.
 
 ## Autobahn Testsuite
 
-The implementation passes all tests in the [Autobahn Testsuite](https://github.com/crossbario/autobahn-testsuite) except those that are related to the explicitly missing features listed above (UTF-8 validation of text messages and message compression).
+The implementation passes all tests in the [Autobahn Testsuite](https://github.com/crossbario/autobahn-testsuite) including the compression tests, except those for UTF-8 validation of text messages (section 6), which is not implemented.
 
 ## Benchmarks comparisons with other implementations
 
-Benchmarks results on an AMD Ryzen 9 7950X using go 1.22.4.
+Benchmark results on an AMD Ryzen 9 9900X using go 1.27.5, fastest of 8 runs.
 
 ### WriteMessage benchmarks
 
 ```
-BenchmarkWriteMessage/wszero[msgsz=2]-12              797.5 ns/op         2.51 MB/s           0 B/op     0 allocs/op
-BenchmarkWriteMessage/websocket[msgsz=2]-12            1403 ns/op         1.43 MB/s          76 B/op     3 allocs/op
-BenchmarkWriteMessage/gobwas[msgsz=2]-12               2017 ns/op         0.99 MB/s          40 B/op     3 allocs/op
-BenchmarkWriteMessage/nhooyr[msgsz=2]-12               1454 ns/op         1.38 MB/s           0 B/op     0 allocs/op
+BenchmarkWriteMessage/wszero[msgsz=2]-24             513.1 ns/op       3.90 MB/s        0 B/op    0 allocs/op
+BenchmarkWriteMessage/websocket[msgsz=2]-24          695.9 ns/op       2.87 MB/s       76 B/op    3 allocs/op
+BenchmarkWriteMessage/gobwas[msgsz=2]-24              1073 ns/op       1.86 MB/s       40 B/op    3 allocs/op
+BenchmarkWriteMessage/nhooyr[msgsz=2]-24              1297 ns/op       1.54 MB/s        0 B/op    0 allocs/op
 
-BenchmarkWriteMessage/wszero[msgsz=128]-12             1069 ns/op       119.72 MB/s           0 B/op     0 allocs/op
-BenchmarkWriteMessage/websocket[msgsz=128]-12          1421 ns/op        90.08 MB/s          76 B/op     3 allocs/op
-BenchmarkWriteMessage/gobwas[msgsz=128]-12             1931 ns/op        66.30 MB/s          40 B/op     2 allocs/op
-BenchmarkWriteMessage/nhooyr[msgsz=128]-12             1577 ns/op        81.16 MB/s           0 B/op     0 allocs/op
+BenchmarkWriteMessage/wszero[msgsz=128]-24           564.6 ns/op     226.71 MB/s        0 B/op    0 allocs/op
+BenchmarkWriteMessage/websocket[msgsz=128]-24        717.9 ns/op     178.30 MB/s       76 B/op    3 allocs/op
+BenchmarkWriteMessage/gobwas[msgsz=128]-24            1083 ns/op     118.19 MB/s       40 B/op    2 allocs/op
+BenchmarkWriteMessage/nhooyr[msgsz=128]-24            1309 ns/op      97.81 MB/s        0 B/op    0 allocs/op
 
-BenchmarkWriteMessage/wszero[msgsz=32768]-12           2281 ns/op      14365.28 MB/s          0 B/op     0 allocs/op
-BenchmarkWriteMessage/websocket[msgsz=32768]-12       11990 ns/op       2732.87 MB/s        104 B/op    10 allocs/op
-BenchmarkWriteMessage/gobwas[msgsz=32768]-12           3987 ns/op       8218.34 MB/s         40 B/op     2 allocs/op
-BenchmarkWriteMessage/nhooyr[msgsz=32768]-12           8418 ns/op       3892.80 MB/s          0 B/op     0 allocs/op
+BenchmarkWriteMessage/wszero[msgsz=32768]-24          1115 ns/op   29397.39 MB/s        0 B/op    0 allocs/op
+BenchmarkWriteMessage/websocket[msgsz=32768]-24       8625 ns/op    3799.00 MB/s      105 B/op   10 allocs/op
+BenchmarkWriteMessage/gobwas[msgsz=32768]-24          3725 ns/op    8796.68 MB/s       40 B/op    2 allocs/op
+BenchmarkWriteMessage/nhooyr[msgsz=32768]-24          9319 ns/op    3516.14 MB/s        1 B/op    0 allocs/op
 
-BenchmarkWriteMessage/wszero[msgsz=262144]-12         14829 ns/op      17678.03 MB/s          0 B/op     0 allocs/op
-BenchmarkWriteMessage/websocket[msgsz=262144]-12     114598 ns/op       2287.51 MB/s        328 B/op    66 allocs/op
-BenchmarkWriteMessage/gobwas[msgsz=262144]-12         57441 ns/op       4563.70 MB/s     262186 B/op     3 allocs/op
-BenchmarkWriteMessage/nhooyr[msgsz=262144]-12         75932 ns/op       3452.36 MB/           0 B/op     0 allocs/op
+BenchmarkWriteMessage/wszero[msgsz=262144]-24         7745 ns/op   33847.48 MB/s        0 B/op    0 allocs/op
+BenchmarkWriteMessage/websocket[msgsz=262144]-24     67012 ns/op    3911.90 MB/s      328 B/op   66 allocs/op
+BenchmarkWriteMessage/gobwas[msgsz=262144]-24        35657 ns/op    7351.72 MB/s   262184 B/op    3 allocs/op
+BenchmarkWriteMessage/nhooyr[msgsz=262144]-24        62390 ns/op    4201.67 MB/s        0 B/op    0 allocs/op
 ```
 
 ### ReadMessage benchmarks
 
 ```
-BenchmarkReadMessage/client/wszero[msgsz=2]-12                        19.99 ns/op     200.10 MB/s         0 B/op      0 allocs/op
-BenchmarkReadMessage/client/websocket[msgsz=2]-12                     123.2 ns/op      32.47 MB/s       520 B/op      2 allocs/op
-BenchmarkReadMessage/client/gobwas[msgsz=2]-12                        657.6 ns/op       6.08 MB/s       720 B/op      3 allocs/op
-BenchmarkReadMessage/client/nhooyr[msgsz=2]-12                         1124 ns/op       3.56 MB/s       512 B/op      1 allocs/op
+BenchmarkReadMessage/client/wszero[msgsz=2]-24                     18.33 ns/op     218.20 MB/s        0 B/op    0 allocs/op
+BenchmarkReadMessage/client/websocket[msgsz=2]-24                  75.04 ns/op      53.31 MB/s      520 B/op    2 allocs/op
+BenchmarkReadMessage/client/gobwas[msgsz=2]-24                     805.0 ns/op       4.97 MB/s      720 B/op    3 allocs/op
+BenchmarkReadMessage/client/nhooyr[msgsz=2]-24                      1204 ns/op       3.32 MB/s      512 B/op    1 allocs/op
 
-BenchmarkReadMessage/client/wszero[msgsz=128]-12                      42.45 ns/op    3109.90 MB/s         0 B/op      0 allocs/op
-BenchmarkReadMessage/client/websocket[msgsz=128]-12                   166.7 ns/op     791.96 MB/s       520 B/op      2 allocs/op
-BenchmarkReadMessage/client/gobwas[msgsz=128]-12                      861.3 ns/op     153.25 MB/s       720 B/op      3 allocs/op
-BenchmarkReadMessage/client/nhooyr[msgsz=128]-12                       1188 ns/op     111.09 MB/s       512 B/op      1 allocs/op
+BenchmarkReadMessage/client/wszero[msgsz=128]-24                   38.64 ns/op    3415.95 MB/s        0 B/op    0 allocs/op
+BenchmarkReadMessage/client/websocket[msgsz=128]-24                94.80 ns/op    1392.48 MB/s      520 B/op    2 allocs/op
+BenchmarkReadMessage/client/gobwas[msgsz=128]-24                    1134 ns/op     116.37 MB/s      720 B/op    3 allocs/op
+BenchmarkReadMessage/client/nhooyr[msgsz=128]-24                    1227 ns/op     107.59 MB/s      512 B/op    1 allocs/op
 
-BenchmarkReadMessage/client/wszero[msgsz=32768]-12                   3008 ns/op     10894.07 MB/s         0 B/op      0 allocs/op
-BenchmarkReadMessage/client/websocket[msgsz=32768]-12               28812 ns/op      1137.43 MB/s    153866 B/op     15 allocs/op
-BenchmarkReadMessage/client/gobwas[msgsz=32768]-12                  26988 ns/op      1214.30 MB/s    154066 B/op     16 allocs/op
-BenchmarkReadMessage/client/nhooyr[msgsz=32768]-12                  47741 ns/op       686.46 MB/s    153860 B/op     14 allocs/op
+BenchmarkReadMessage/client/wszero[msgsz=32768]-24                  1641 ns/op   19966.84 MB/s        0 B/op    0 allocs/op
+BenchmarkReadMessage/client/websocket[msgsz=32768]-24               9110 ns/op    3597.50 MB/s    80776 B/op   16 allocs/op
+BenchmarkReadMessage/client/gobwas[msgsz=32768]-24                 11675 ns/op    2807.01 MB/s    80976 B/op   17 allocs/op
+BenchmarkReadMessage/client/nhooyr[msgsz=32768]-24                 22405 ns/op    1462.73 MB/s    80768 B/op   15 allocs/op
 
+BenchmarkReadMessage/server-randmask/wszero[msgsz=2]-24            20.52 ns/op     389.91 MB/s        0 B/op    0 allocs/op
+BenchmarkReadMessage/server-randmask/websocket[msgsz=2]-24         77.64 ns/op     103.05 MB/s      520 B/op    2 allocs/op
+BenchmarkReadMessage/server-randmask/gobwas[msgsz=2]-24             1141 ns/op       7.01 MB/s      752 B/op    4 allocs/op
+BenchmarkReadMessage/server-randmask/nhooyr[msgsz=2]-24             1222 ns/op       6.55 MB/s      512 B/op    1 allocs/op
 
-BenchmarkReadMessage/server-randmask/wszero[msgsz=2]-12               22.09 ns/op    362.15 MB/s         0 B/op      0 allocs/op
-BenchmarkReadMessage/server-randmask/websocket[msgsz=2]-12           137.9 ns/op      58.03 MB/s       520 B/op      2 allocs/op
-BenchmarkReadMessage/server-randmask/gobwas[msgsz=2]-12              860.7 ns/op       9.29 MB/s       752 B/op      4 allocs/op
-BenchmarkReadMessage/server-randmask/nhooyr[msgsz=2]-12               1071 ns/op       7.47 MB/s       512 B/op      1 allocs/op
+BenchmarkReadMessage/server-randmask/wszero[msgsz=128]-24          42.55 ns/op    3196.08 MB/s        0 B/op    0 allocs/op
+BenchmarkReadMessage/server-randmask/websocket[msgsz=128]-24       108.9 ns/op    1248.68 MB/s      520 B/op    2 allocs/op
+BenchmarkReadMessage/server-randmask/gobwas[msgsz=128]-24           1171 ns/op     116.17 MB/s      752 B/op    4 allocs/op
+BenchmarkReadMessage/server-randmask/nhooyr[msgsz=128]-24           1243 ns/op     109.45 MB/s      512 B/op    1 allocs/op
 
-BenchmarkReadMessage/server-randmask/wszero[msgsz=128]-12             44.20 ns/op   3077.26 MB/s         0 B/op      0 allocs/op
-BenchmarkReadMessage/server-randmask/websocket[msgsz=128]-12         179.4 ns/op     757.95 MB/s       520 B/op      2 allocs/op
-BenchmarkReadMessage/server-randmask/gobwas[msgsz=128]-12            895.6 ns/op     151.86 MB/s       752 B/op      4 allocs/op
-BenchmarkReadMessage/server-randmask/nhooyr[msgsz=128]-12             1150 ns/op     118.28 MB/s       512 B/op      1 allocs/op
-
-BenchmarkReadMessage/server-randmask/wszero[msgsz=32768]-12         2931 ns/op     11182.41 MB/s        0 B/op      0 allocs/op
-BenchmarkReadMessage/server-randmask/websocket[msgsz=32768]-12     30984 ns/op      1057.83 MB/s   153866 B/op     15 allocs/op
-BenchmarkReadMessage/server-randmask/gobwas[msgsz=32768]-12        29046 ns/op      1128.42 MB/s   154098 B/op     17 allocs/op
-BenchmarkReadMessage/server-randmask/nhooyr[msgsz=32768]-12        49740 ns/op       658.95 MB/s   153860 B/op     14 allocs/op
+BenchmarkReadMessage/server-randmask/wszero[msgsz=32768]-24         2398 ns/op   13667.04 MB/s        1 B/op    0 allocs/op
+BenchmarkReadMessage/server-randmask/websocket[msgsz=32768]-24     10176 ns/op    3221.05 MB/s    80776 B/op   16 allocs/op
+BenchmarkReadMessage/server-randmask/gobwas[msgsz=32768]-24        13301 ns/op    2464.13 MB/s    81008 B/op   18 allocs/op
+BenchmarkReadMessage/server-randmask/nhooyr[msgsz=32768]-24        22360 ns/op    1465.86 MB/s    80768 B/op   15 allocs/op
 ```
 
 ## Contributing
