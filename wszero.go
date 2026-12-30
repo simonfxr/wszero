@@ -1182,10 +1182,29 @@ func xorMask(b []byte, key uint32) {
 		}
 	}
 
-	// remaining bytes
-	for i := range b {
-		b[i] ^= byte(key >> (((pos & 3) << 3) & 31))
-		pos++
+	// Remaining bytes: load the first and last word before storing either, they
+	// may overlap. This avoids a hard to predict loop over the tail.
+	key = bits.RotateLeft32(key, -((pos & 3) << 3))
+	key64 := uint64(key)<<32 | uint64(key)
+	for len(b) > 16 {
+		binary.NativeEndian.PutUint64(b, binary.NativeEndian.Uint64(b)^key64)
+		b = b[8:]
+	}
+	if n := len(b); n >= 8 {
+		e := b[n-8:]
+		x, y := binary.NativeEndian.Uint64(b), binary.NativeEndian.Uint64(e)
+		binary.NativeEndian.PutUint64(b, x^key64)
+		binary.NativeEndian.PutUint64(e, y^bits.RotateLeft64(key64, -((n&3)<<3)))
+	} else if n >= 4 {
+		e := b[n-4:]
+		x, y := binary.NativeEndian.Uint32(b), binary.NativeEndian.Uint32(e)
+		binary.NativeEndian.PutUint32(b, x^key)
+		binary.NativeEndian.PutUint32(e, y^bits.RotateLeft32(key, -((n&3)<<3)))
+	} else {
+		for i := range b {
+			b[i] ^= byte(key)
+			key >>= 8
+		}
 	}
 }
 
