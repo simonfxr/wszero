@@ -454,7 +454,7 @@ func (c *Conn) ReadMessage() (messageType int, data []byte, err error) {
 		}
 		mask := uint32(0)
 		if b1&0x80 != 0 {
-			mask = binary.NativeEndian.Uint32(fr)
+			mask = binary.LittleEndian.Uint32(fr)
 		}
 		if sz := len(data) + int(mlen); sz > cap(data) {
 			rbp := c.bp
@@ -1135,11 +1135,16 @@ const (
 	logWordSize     = 2 + wordSize/8
 	unalignedAccess = runtime.GOARCH == "amd64" || runtime.GOARCH == "386" ||
 		runtime.GOARCH == "ppc64" || runtime.GOARCH == "ppc64le"
+	bigEndian = runtime.GOARCH == "ppc64" || runtime.GOARCH == "s390x" ||
+		runtime.GOARCH == "mips" || runtime.GOARCH == "mips64"
 )
 
 // The following function is based on code adapted from here:
 // https://raw.githubusercontent.com/gorilla/websocket/b2c246b2ec6f86b53889c79022fec8dabe0a20bb/mask.go
 // Licensed under BSD-2-Clause license
+//
+// The key is in little endian order on all platforms: b[0] is masked with the
+// lowest byte of key.
 func xorMask(b []byte, key uint32) {
 	pos := 0
 	if len(b) >= 3*wordSize {
@@ -1157,6 +1162,9 @@ func xorMask(b []byte, key uint32) {
 		}
 
 		keyw := bits.RotateLeft(uint(uint64(key)<<32|uint64(key)), (wordSize-(pos&3))<<3)
+		if bigEndian {
+			keyw = bits.ReverseBytes(keyw)
+		}
 		// words
 		ws := unsafe.Slice((*uint)(unsafe.Pointer(unsafe.SliceData(b))), len(b)>>logWordSize)
 		// remaining bytes
@@ -1187,19 +1195,19 @@ func xorMask(b []byte, key uint32) {
 	key = bits.RotateLeft32(key, -((pos & 3) << 3))
 	key64 := uint64(key)<<32 | uint64(key)
 	for len(b) > 16 {
-		binary.NativeEndian.PutUint64(b, binary.NativeEndian.Uint64(b)^key64)
+		binary.LittleEndian.PutUint64(b, binary.LittleEndian.Uint64(b)^key64)
 		b = b[8:]
 	}
 	if n := len(b); n >= 8 {
 		e := b[n-8:]
-		x, y := binary.NativeEndian.Uint64(b), binary.NativeEndian.Uint64(e)
-		binary.NativeEndian.PutUint64(b, x^key64)
-		binary.NativeEndian.PutUint64(e, y^bits.RotateLeft64(key64, -((n&3)<<3)))
+		x, y := binary.LittleEndian.Uint64(b), binary.LittleEndian.Uint64(e)
+		binary.LittleEndian.PutUint64(b, x^key64)
+		binary.LittleEndian.PutUint64(e, y^bits.RotateLeft64(key64, -((n&3)<<3)))
 	} else if n >= 4 {
 		e := b[n-4:]
-		x, y := binary.NativeEndian.Uint32(b), binary.NativeEndian.Uint32(e)
-		binary.NativeEndian.PutUint32(b, x^key)
-		binary.NativeEndian.PutUint32(e, y^bits.RotateLeft32(key, -((n&3)<<3)))
+		x, y := binary.LittleEndian.Uint32(b), binary.LittleEndian.Uint32(e)
+		binary.LittleEndian.PutUint32(b, x^key)
+		binary.LittleEndian.PutUint32(e, y^bits.RotateLeft32(key, -((n&3)<<3)))
 	} else {
 		for i := range b {
 			b[i] ^= byte(key)
